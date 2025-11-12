@@ -6,7 +6,7 @@
 
 Yopick Notice Console은 공지의 생성 → 검색/필터 → 고정(핀) → 수정 → 삭제(비활성화)까지 **전체 라이프사이클**을 한 곳에서 처리합니다.
 프런트엔드는 Next.js App Router와 **React Server Actions**를 사용해 타입이 명확한 서비스 계층을 거쳐 백엔드와 통신합니다.
-백엔드는 ASP.NET Core Minimal Hosting으로 REST API를 제공하며, **Dapper 기반 DAO/서비스**가 MySQL을 액세스합니다.
+백엔드는 ASP.NET Core Minimal Hosting으로 REST API를 제공하며, **Dapper 기반 DAO/서비스**가 MariaDB을 액세스합니다.
 `Yopick.Tests`의 단위 테스트로 DAO/서비스의 회귀를 방지합니다.
 
 ## 기술 스택
@@ -15,7 +15,7 @@ Yopick Notice Console은 공지의 생성 → 검색/필터 → 고정(핀) → 
 | ------- | ----------------------------------------------------------------------------------------- |
 | Web     | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, date-fns, react-datepicker |
 | API     | ASP.NET Core 8 (Minimal Hosting), Swagger, Microsoft.Extensions.Logging                   |
-| Data    | MySqlConnector, Dapper, MySQL 8 (`notices` 테이블)                                         |
+| Data    | MySqlConnector, Dapper, MariaDB 11 (`notices` 테이블)                                         |
 | Tooling | ESLint 9, npm scripts, .NET CLI, xUnit 기반 테스트(`Yopick.Tests`)                         |
 
 ## 주요 기능
@@ -53,7 +53,7 @@ Yopick Notice Console은 공지의 생성 → 검색/필터 → 고정(핀) → 
 * Node.js 20 이상 (Next.js 16 최소 18.17, 권장 20 LTS)
 * npm 10 이상 (또는 pnpm/yarn)
 * .NET SDK 8.0
-* MySQL 8.x (`yopick_test` 기본)
+* MariaDB 11.x (`yopick_test` 기본)
 
 ### 1) 데이터베이스 준비
 
@@ -185,3 +185,127 @@ dotnet run
   운영 전에는 `IConfiguration`, Secret Manager, 환경 변수 등으로 **반드시 대체**해 주십시오.
 * `Yopick.Tests/TestHelper.cs`는 테스트 데이터 시드를 담당하므로 DAO/서비스 테스트 추가 시 재사용하시면 됩니다.
 
+## DB 스키마
+
+-- =========================================================
+-- YOPICK Notice 서비스: 전체 스키마 (MariaDB 11.x 기준)
+-- =========================================================
+
+/* (선택) 깨끗한 재생성을 원하실 때만 실행하세요. */
+SET FOREIGN_KEY_CHECKS = 0;
+DROP TRIGGER IF EXISTS yopick.trg_notices_mark_modified;
+DROP TABLE   IF EXISTS yopick.notice_tag_maps;
+DROP TABLE   IF EXISTS yopick.notice_images;
+DROP TABLE   IF EXISTS yopick.notice_tags;
+DROP TABLE   IF EXISTS yopick.notices;
+SET FOREIGN_KEY_CHECKS = 1;
+
+-- 0) 스키마
+CREATE DATABASE IF NOT EXISTS yopick
+  DEFAULT CHARACTER SET utf8mb4
+  DEFAULT COLLATE utf8mb4_general_ci;
+
+USE yopick;
+
+-- 1) 공지 본문
+CREATE TABLE IF NOT EXISTS notices (
+  id           INT UNSIGNED       NOT NULL AUTO_INCREMENT COMMENT 'PK',
+  title        VARCHAR(2000)      NOT NULL                COMMENT '공지 제목',
+  author       VARCHAR(120)       NOT NULL                COMMENT '작성자 표시명',
+  content      TEXT               NULL                    COMMENT '공지 본문',
+  pin_level    TINYINT UNSIGNED   NOT NULL DEFAULT 0      COMMENT '상단고정 레벨(0~3)',
+  is_posted    TINYINT(1)         NOT NULL DEFAULT 0      COMMENT '발행 여부(0:초안,1:발행)',
+  posted_at    DATETIME(6)        NULL                    COMMENT '발행 시각',
+  created_at   DATETIME(6)        NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '생성 시각',
+  updated_at   DATETIME(6)        NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+                                                     ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '수정 시각',
+  is_modified  TINYINT(1)         NOT NULL DEFAULT 0      COMMENT '수정 여부(0:미수정,1:수정됨)',
+  view_count   INT UNSIGNED       NOT NULL DEFAULT 0      COMMENT '조회수',
+  PRIMARY KEY (id),
+
+  -- 목록 조회 최적화: WHERE is_posted=1 ORDER BY pin_level DESC, posted_at DESC, id DESC
+  -- MariaDB는 DESC 인덱스를 무시하더라도 역주행 스캔이 가능하므로 일반 인덱스로 구성합니다.
+  KEY idx_notice_list (is_posted, pin_level, posted_at, id),
+
+  -- 데이터 유효성(서버/DB 모두에서 보강 권장)
+  CHECK (pin_level BETWEEN 0 AND 3),
+  CHECK (is_posted IN (0,1)),
+  CHECK (is_modified IN (0,1))
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_general_ci
+  ROW_FORMAT=DYNAMIC
+  COMMENT='공지 본문';
+
+-- 2) 공지 이미지 (여러 장)
+CREATE TABLE IF NOT EXISTS notice_images (
+  id          INT UNSIGNED   NOT NULL AUTO_INCREMENT COMMENT 'PK',
+  notice_id   INT UNSIGNED   NOT NULL                COMMENT 'FK → notices.id',
+  file_key    VARCHAR(500)   NOT NULL                COMMENT '스토리지 키/상대경로',
+  mime        VARCHAR(100)   NOT NULL                COMMENT 'MIME 타입(image/*)',
+  file_name   VARCHAR(500)   NOT NULL                COMMENT '원본/표시 파일명',
+  alt_text    VARCHAR(255)   NULL                    COMMENT '대체 텍스트',
+  sort_order  INT            NOT NULL DEFAULT 0      COMMENT '표시 순서(작을수록 먼저)',
+  created_at  DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '업로드 시각',
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_notice_file (notice_id, file_key) COMMENT '공지 내 파일키 중복 방지',
+  KEY idx_imgs_list (notice_id, sort_order, id) COMMENT '갤러리 조회',
+  CONSTRAINT fk_notice_images_notice
+    FOREIGN KEY (notice_id) REFERENCES notices (id)
+    ON UPDATE RESTRICT ON DELETE RESTRICT
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_general_ci
+  ROW_FORMAT=DYNAMIC
+  COMMENT='공지 이미지 메타';
+
+-- 3) 태그 사전
+CREATE TABLE IF NOT EXISTS notice_tags (
+  id    INT UNSIGNED  NOT NULL AUTO_INCREMENT COMMENT 'PK',
+  name  VARCHAR(64)   NOT NULL                COMMENT '태그 이름',
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_notice_tags_name (name) COMMENT '태그 이름 유일'
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_general_ci
+  ROW_FORMAT=DYNAMIC
+  COMMENT='태그 사전';
+
+-- 4) 공지-태그 매핑 (N:N)
+CREATE TABLE IF NOT EXISTS notice_tag_maps (
+  notice_id INT UNSIGNED NOT NULL COMMENT 'FK → notices.id',
+  tag_id    INT UNSIGNED NOT NULL COMMENT 'FK → notice_tags.id',
+  PRIMARY KEY (notice_id, tag_id),
+  KEY idx_map_tag (tag_id) COMMENT '태그→공지 역방향 조회',
+  CONSTRAINT fk_tagmaps_notice
+    FOREIGN KEY (notice_id) REFERENCES notices (id)
+    ON UPDATE RESTRICT ON DELETE RESTRICT,
+  CONSTRAINT fk_tagmaps_tag
+    FOREIGN KEY (tag_id) REFERENCES notice_tags (id)
+    ON UPDATE RESTRICT ON DELETE RESTRICT
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_general_ci
+  ROW_FORMAT=DYNAMIC
+  COMMENT='공지-태그 매핑';
+
+-- 5) 수정 플래그 마킹 트리거
+DELIMITER $$
+CREATE TRIGGER trg_notices_mark_modified
+BEFORE UPDATE ON notices
+FOR EACH ROW
+BEGIN
+  IF  (NEW.title          <>  OLD.title)
+   OR (NEW.author         <>  OLD.author)
+   OR (NOT (NEW.content   <=> OLD.content))   -- NULL-safe 비교
+   OR (NEW.pin_level      <>  OLD.pin_level)
+   OR (NEW.is_posted      <>  OLD.is_posted)
+   OR (NOT (NEW.posted_at <=> OLD.posted_at)) -- NULL-safe 비교
+  THEN
+    SET NEW.is_modified = 1;
+  END IF;
+END$$
+DELIMITER ;
+
+-- (선택) 점검용
+-- SHOW INDEX FROM notices;
