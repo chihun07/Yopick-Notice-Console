@@ -1,0 +1,6 @@
+@Yopick.Svr_HostAddress = http://localhost:5130
+
+GET {{Yopick.Svr_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
