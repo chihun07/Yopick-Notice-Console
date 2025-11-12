@@ -1,7 +1,7 @@
 ## MVVM 구조 가이드라인
 
 이 프로젝트는 Next.js App Router와 경량화된 MVVM 계층 구조를 사용합니다. 목표는 라우팅 관련 사항을 `src/app` 내부에 유지하면서, 도메인 로직은 공유된 `models`, `services`, 그리고 `view-models` 폴더에 위치시키는 것입니다.
-
+프런트(Yopick-web): App Router·Server Action 기반 공지 UI
 ```
 src/
   app/
