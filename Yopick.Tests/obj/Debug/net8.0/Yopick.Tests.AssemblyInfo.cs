@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Yopick.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+dbde4b72ab9c7b38dc898e195901a5b0ca309fb8")]
 [assembly: System.Reflection.AssemblyProductAttribute("Yopick.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Yopick.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

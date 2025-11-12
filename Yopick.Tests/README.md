@@ -1,0 +1,1 @@
+테스트(Yopick.Tests): DAO·서비스 시나리오를 dotnet test로 검증
